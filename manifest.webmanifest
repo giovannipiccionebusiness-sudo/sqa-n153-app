@@ -1,8 +1,8 @@
 {
   "id": "/sqa-n153-app/",
-  "name": "SQA N153 – Gestione Documentale",
-  "short_name": "SQA N153",
-  "description": "Gestione documenti, verifiche e controlli per le sedi N153",
+  "name": "SQA – Sistema Qualità Appalto",
+  "short_name": "SQA",
+  "description": "Gestione documenti, verifiche e controlli delle sedi",
   "start_url": "/sqa-n153-app/",
   "scope": "/sqa-n153-app/",
   "display": "standalone",
@@ -11,7 +11,7 @@
   "lang": "it",
   "icons": [
     {
-      "src": "./icon-sqa-dussmann.svg",
+      "src": "./icon-sqa-dussmann.svg?v=25",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
