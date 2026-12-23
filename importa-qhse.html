@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SQA · Importazione QHSE</title><style>
+*{box-sizing:border-box}body{font:16px system-ui,Arial;background:#edf2f6;color:#203e55;margin:0}main{max-width:720px;margin:20px auto;background:#fff;padding:22px;border-radius:16px}button,input{font:inherit;padding:12px;margin:6px 0;max-width:100%}input[type=email],input[type=password]{width:100%;border:1px solid #b9c9d7;border-radius:8px}button{background:#426681;color:#fff;border:0;border-radius:9px;font-weight:650}button:disabled{opacity:.5}p{line-height:1.55}progress{width:100%;height:20px}#log{white-space:pre-wrap;overflow:auto;max-height:360px;background:#f1f5f8;border-radius:8px;padding:12px;font:12px system-ui;overflow-wrap:anywhere}a{color:#315d7e}label{display:block}#summary{font-weight:650}small{color:#486175} [hidden]{display:none!important}
+</style></head><body><main><h1>Importazione QHSE</h1><p>Dicembre 2026 · Archivio documentale privato</p><p>I nuovi file sono verificati prima di essere collegati. Le revisioni precedenti rimangono nello storico con le verifiche di sede già registrate. Nessun documento viene pubblicato su GitHub.</p><div id="login"><label>Email amministratore<input id="email" type="email" autocomplete="username"></label><label>Password<input id="pass" type="password" autocomplete="current-password"></label><button id="enter">Accedi</button></div><div id="work" hidden><p id="identity"></p><label>Seleziona SQA_QHSE_Dicembre_2026.zip<input id="zip" type="file" accept=".zip,application/zip"></label><button id="scan">Analizza ZIP</button> <button id="upload" disabled>Carica documenti e aggiorna revisioni</button><p id="summary" aria-live="polite"></p><progress id="progress" value="0" max="25"></progress><div id="log" role="log" aria-live="polite"></div><p><a href="./?v=27">Torna a SQA</a></p><button id="logout">Esci</button></div><p id="message" role="status"></p></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.0/dist/umd/supabase.min.js"></script><script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script><script>
+"use strict";
+const s=window.supabase.createClient('https://dpbiyrhkpgvqwbneorll.supabase.co','sb_publishable_fVUfDlH5HbEvxUwno9fNNQ_7FbbY-5M');
+const E=id=>document.getElementById(id);let user=null,entries=[],busy=false;
+const bucket=s.storage.from('sqa-n153-private'),batch='2026-12',expected=25;
+function log(t){E('log').textContent+=t+'\n';E('log').scrollTop=E('log').scrollHeight}
+function err(e){return e?.message||String(e)}
+async function digest(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('')}
+function meta(row){try{return JSON.parse(row.note)}catch{return {}}}
+async function auth(){const {data:{user:u},error}=await s.auth.getUser();if(error||!u){E('login').hidden=false;E('work').hidden=true;return false}const {data:m,error:e}=await s.from('sqa_members').select('role,active').eq('user_id',u.id).maybeSingle();if(e||!m?.active||m.role!=='admin'){E('message').textContent='Accesso riservato agli amministratori SQA.';return false}user=u;E('login').hidden=true;E('work').hidden=false;E('identity').textContent='Amministratore: '+u.email;return true}
+E('enter').onclick=async()=>{E('enter').disabled=true;try{const {error}=await s.auth.signInWithPassword({email:E('email').value.trim(),password:E('pass').value});if(error)throw error;E('pass').value='';E('message').textContent='';await auth()}catch(e){E('message').textContent=err(e)}finally{E('enter').disabled=false}};
+E('logout').onclick=async()=>{if(busy)return;await s.auth.signOut();location.reload()};
+E('zip').onchange=()=>{entries=[];E('upload').disabled=true;E('summary').textContent='Premi Analizza ZIP.'};
+E('scan').onclick=async()=>{if(busy)return;E('scan').disabled=true;E('upload').disabled=true;E('log').textContent='';entries=[];try{
+ const file=E('zip').files[0];if(!file)throw Error('Seleziona il pacchetto ZIP QHSE.');if(file.size>30000000)throw Error('Pacchetto troppo grande.');
+ const zip=await JSZip.loadAsync(file,{checkCRC32:true});const mf=zip.file('QHSE_MANIFEST.json');if(!mf)throw Error('Manifest QHSE mancante. Utilizza il pacchetto preparato.');
+ const m=JSON.parse(await mf.async('string'));if(m.format!=='sqa-qhse-v1'||m.batch!==batch||!Array.isArray(m.items)||m.items.length!==expected||new Set(m.items.map(x=>x.id)).size!==expected)throw Error('Manifest non valido.');
+ const {data:rows,error}=await s.from('sqa_documents').select('id,code,title,original_filename,storage_path,status_hint,note').in('id',m.items.map(x=>x.id));if(error)throw error;
+ const byId=new Map(rows.map(r=>[r.id,r]));
+ const checked=[];
+ for(const x of m.items){const row=byId.get(x.id),q=meta(row||{});if(!row||q.batch!==batch||row.original_filename!==x.filename||q.sha256!==x.sha256||!/^f\d+$/.test(x.id)||!/^([a-f0-9]{64})$/.test(x.sha256)||x.path!=='Documenti/'+x.filename)throw Error('Voce non riconosciuta: '+x.id);
+ const member=zip.file(x.path);if(!member)throw Error('File mancante: '+x.filename);
+ const bytes=await member.async('uint8array');if(await digest(bytes)!==x.sha256)throw Error('Impronta non corrispondente: '+x.filename);
+ checked.push({row,q,bytes,sha:x.sha256});log((row.storage_path?'Già collegato: ':'Da caricare: ')+row.title)}
+ entries=checked;E('summary').textContent=entries.length+' file verificati · '+entries.filter(x=>x.row.storage_path).length+' già collegati. Pronto al caricamento.';E('progress').max=expected;E('progress').value=0;E('upload').disabled=false;
+ }catch(e){log('ERRORE: '+err(e));E('summary').textContent='Analisi non riuscita. Nessun file caricato.'}finally{E('scan').disabled=false}};
+async function updateRow(id,patch){const {data,error}=await s.from('sqa_documents').update(patch).eq('id',id).select('id,status_hint,storage_path').single();if(error)throw error;if(!data)throw Error('Aggiornamento non confermato: '+id);return data}
+async function verifyRemote(path,hash){const {data,error}=await bucket.download(path);if(error)throw error;if(await digest(await data.arrayBuffer())!==hash)throw Error('Il contenuto remoto non corrisponde: '+path)}
+E('upload').onclick=async()=>{if(busy||!entries.length||!user)return;busy=true;for(const id of ['scan','upload','zip','logout'])E(id).disabled=true;let ok=0,fail=0;E('progress').value=0;
+ try{if(!await auth())throw Error('Sessione non autorizzata.');
+ for(const x of entries){try{
+ const {data:row,error}=await s.from('sqa_documents').select('id,storage_path,note,status_hint,original_filename').eq('id',x.row.id).single();if(error)throw error;
+ const q=meta(row);if(q.batch!==batch||q.sha256!==x.sha||row.original_filename!==x.row.original_filename)throw Error('Catalogo modificato: analizzare di nuovo il pacchetto.');
+ const ext=row.original_filename.split('.').pop().toLowerCase();const types={pdf:'application/pdf',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};if(!types[ext])throw Error('Formato non previsto.');
+ const path='documents/'+row.id+'-'+x.sha.slice(0,16)+'.'+ext;
+ if(row.storage_path&&row.storage_path!==path)throw Error('Voce collegata a un file diverso: non sovrascrivo.');
+ if(!row.storage_path){const {error:up}=await bucket.upload(path,x.bytes,{upsert:false,contentType:types[ext]});if(up&&!/already exists|duplicate|409/i.test(err(up)))throw up}
+ await verifyRemote(path,x.sha);
+ await updateRow(row.id,{storage_path:path,status_hint:q.history?'Storico':'Da verificare'});
+ if(q.previous_id){const {data:old,error:e}=await s.from('sqa_documents').select('id,storage_path,status_hint').eq('id',q.previous_id).single();if(e)throw e;if(!old?.storage_path)throw Error('Revisione precedente non trovata: nessuna cancellazione eseguita.');if(old.status_hint!=='Storico')await updateRow(old.id,{status_hint:'Storico'})}
+ ok++;log('✓ '+x.row.title+(q.previous_id?' · precedente conservata':''));
+ }catch(e){fail++;log('ERRORE '+x.row.title+': '+err(e))}E('progress').value=ok+fail;E('summary').textContent='Verificati e collegati: '+ok+' / '+expected+' · errori: '+fail}
+ }catch(e){log('ERRORE: '+err(e))}finally{busy=false;for(const id of ['scan','zip','logout'])E(id).disabled=false;E('upload').disabled=true;E('summary').textContent='Collegati e verificati: '+ok+' / '+expected+' · errori: '+fail+'. '+(ok===expected?'Importazione completata. Riapri SQA.':'Riesegui Analizza ZIP e riprova. I file già caricati non saranno sovrascritti.');}
+};
+auth().catch(e=>E('message').textContent=err(e));
+</script></body></html>
